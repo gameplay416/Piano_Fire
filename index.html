@@ -38,7 +38,49 @@
             width: 60%;
             height: auto;
         }
+        #tg-ad-layer {
+            position: fixed;
+            bottom: 16px;
+            left: 16px;
+            z-index: 99999;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 8px;
+            pointer-events: none;
+        }
+        #tg-reward-btn {
+            pointer-events: auto;
+            font-size: 15px;
+            padding: 10px 18px;
+            background: linear-gradient(135deg, #00b4d8, #0096c7);
+            color: #fff;
+            border: none;
+            border-radius: 10px;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.5);
+            cursor: pointer;
+            display: none;
+        }
+        #tg-reward-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        #tg-score-toast {
+            pointer-events: none;
+            font-size: 20px;
+            font-weight: bold;
+            color: #FFD700;
+            text-shadow: 0 0 8px #000;
+            display: none;
+            animation: floatUp 1.2s ease forwards;
+        }
+        @keyframes floatUp {
+            0%   { opacity: 1; transform: translateY(0); }
+            100% { opacity: 0; transform: translateY(-60px); }
+        }
     </style>
+
+    <!-- Telegram Web App SDK（必须在 Adsgram 之前引入）-->
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://sad.adsgram.ai/js/sad.min.js"></script>
+
     <script src="adiframe.js"></script>
 
 </head>
@@ -61,6 +103,110 @@
 <script>
     var appName = document.title;
 
+</script>
+
+<!-- Adsgram Ad Layer -->
+<div id="tg-ad-layer">
+  <div id="tg-score-toast">+200 pts</div>
+  <button id="tg-reward-btn" onclick="tgShowRewardAd()">📺 Watch Ad +200 pts</button>
+</div>
+
+<script>
+(function () {
+    window.Telegram && window.Telegram.WebApp && (
+        window.Telegram.WebApp.ready(),
+        window.Telegram.WebApp.expand()
+    );
+
+    var AdController = null;
+    var IntAdController = null;
+
+    // Read ad Block IDs from ID.txt, format: KEY=VALUE, one entry per line
+    function loadConfig(cb) {
+        fetch('ID.txt?_=' + Date.now())
+            .then(function (r) { return r.text(); })
+            .then(function (text) {
+                var cfg = {};
+                text.split('\n').forEach(function (line) {
+                    var parts = line.trim().split('=');
+                    if (parts.length === 2) cfg[parts[0].trim()] = parts[1].trim();
+                });
+                cb(cfg);
+            })
+            .catch(function () { cb({}); });
+    }
+
+    function initAds(cfg) {
+        if (!window.Adsgram) return;
+        var rewardId = cfg['REWARD_BLOCK_ID'] || '';
+        var intId    = cfg['INT_BLOCK_ID']    || '';
+        try { if (rewardId) AdController    = window.Adsgram.init({ blockId: rewardId }); } catch(e) {}
+        try { if (intId)    IntAdController = window.Adsgram.init({ blockId: intId });    } catch(e) {}
+
+        document.getElementById('tg-reward-btn').style.display = 'block';
+        startIntAdTimer();
+    }
+
+    function waitAndInit(cfg) {
+        if (window.Adsgram) {
+            initAds(cfg);
+        } else {
+            var sdkCheck = setInterval(function () {
+                if (window.Adsgram) { clearInterval(sdkCheck); initAds(cfg); }
+            }, 300);
+        }
+    }
+
+    // Load config first, then initialize ads
+    loadConfig(function (cfg) {
+        waitAndInit(cfg);
+    });
+
+    // Rewarded ad: +200 pts after watching
+    window.tgShowRewardAd = function () {
+        if (!AdController) return;
+        var btn = document.getElementById('tg-reward-btn');
+        btn.disabled = true;
+        AdController.show().then(function () {
+            // Notify game to add score (game script can override this function)
+            if (typeof window.onAdsgramReward === 'function') {
+                window.onAdsgramReward(200);
+            }
+            // Floating toast notification
+            var toast = document.getElementById('tg-score-toast');
+            toast.style.display = 'block';
+            toast.style.animation = 'none';
+            setTimeout(function () {
+                toast.style.animation = 'floatUp 1.2s ease forwards';
+                setTimeout(function () { toast.style.display = 'none'; }, 1200);
+            }, 20);
+            // 60-second cooldown
+            var cd = 60;
+            btn.textContent = '⏳ ' + cd + 's';
+            var cdTimer = setInterval(function () {
+                cd--;
+                if (cd <= 0) {
+                    clearInterval(cdTimer);
+                    btn.disabled = false;
+                    btn.textContent = '📺 Watch Ad +200 pts';
+                } else {
+                    btn.textContent = '⏳ ' + cd + 's';
+                }
+            }, 1000);
+        }).catch(function () {
+            btn.disabled = false;
+        });
+    };
+
+    // Interstitial ad: auto-show every 30 seconds
+    var intAdInterval = null;
+    function startIntAdTimer() {
+        intAdInterval = setInterval(function () {
+            if (!IntAdController) return;
+            IntAdController.show().then(function () {}).catch(function () {});
+        }, 30000);
+    }
+})();
 </script>
 
 </html>
